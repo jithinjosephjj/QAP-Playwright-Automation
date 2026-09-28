@@ -41,6 +41,13 @@ Run the whole loop with
 `SIONIQ_CLIENT=qap npx playwright test tests/e2e-qap/ho-ho-tag-transfer-workflow.noauth.spec.js tests/e2e-qap/ho-branch-tag-transfer-workflow.noauth.spec.js tests/e2e-qap/branch-branch-tag-transfer-workflow.noauth.spec.js tests/e2e-qap/branch-ho-tag-transfer-workflow.noauth.spec.js --workers=1`.
 The Brand and Stone variants still seed their own tags (per-entity state files).
 
+The four single-leg specs (`ho-ho`, `ho-branch`, `branch-branch`, `branch-ho`)
+only make sense in journey order, so since 28-09-2026 they SKIP themselves unless
+`TAG_JOURNEY_LEG=1` is set - the `npm run test:tag-journey:legN` scripts set it
+(cross-env). Full-suite runs (`npm test`, `npm run e2e:qap`, VS Code "run all")
+cover the journey through `metal-tag-journey.noauth.spec.js` and show the legs as
+skipped instead of failing on their location guards.
+
 ## Inward -> Locker -> Locker -> Lot process -> tag -> Transfer process (QA lead, 25-09-2026)
 
 Shared builder `_locker-transfer-suite.js`, one spec per entity, all at
@@ -67,4 +74,8 @@ Stock Entity Type for metal inward stock is **Material** (the list reads Alloy /
 Brand / Metal Stock / Stone / Material since 24-09-2026); stone stock is **Stone**.
 Locker stock grids show article + weight but no inward number, so the locker legs
 pick the row by the article code (`G-CB-NK-Tendulkar` / `DND-Drop` / `Tendulkar`). A transfer
-whose save already landed resumes at its accept on re-run.
+whose save already landed resumes at its accept on re-run. An accept whose save
+request was sent but never answered (qap server stall, 26-09-2026), or a resumed
+accept that finds nothing pending, is confirmed from the Accept tab list
+(`InternalTransferPage.findRecentAccept`: same entity / employee / source
+employee, receipt newer than the chain's previous accept) before it is failed.

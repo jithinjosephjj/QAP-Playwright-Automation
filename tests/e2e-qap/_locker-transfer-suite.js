@@ -109,6 +109,7 @@ function registerLockerTransferSuite(cfg) {
         stockEntity: entity.stockEntity,
         stockIdentity: 'Stock',
         rowText: lockerTransferNo,
+        confirmIfDone: !!done, // resumed transfer: its accept may already have landed
       });
       expect(acc, 'transfer accepted (not skipped)').not.toBe('skipped');
       okSave(acc);
@@ -144,6 +145,8 @@ function registerLockerTransferSuite(cfg) {
         stockEntity: entity.stockEntity,
         stockIdentity: 'Stock',
         rowText: lockerToLockerNo,
+        confirmIfDone: !!done,
+        after: lockerAcceptNo, // only an accept newer than the chain's previous one counts
       });
       expect(acc, 'transfer accepted (not skipped)').not.toBe('skipped');
       okSave(acc);
@@ -179,6 +182,8 @@ function registerLockerTransferSuite(cfg) {
         stockEntity: entity.stockEntity,
         stockIdentity: 'Stock',
         rowText: lotTransferNo,
+        confirmIfDone: !!done,
+        after: lockerToLockerAcceptNo,
       });
       expect(acc, 'transfer accepted (not skipped)').not.toBe('skipped');
       okSave(acc);
@@ -251,6 +256,8 @@ function registerLockerTransferSuite(cfg) {
         stockEntity: entity.stockEntity,
         stockIdentity: 'Tag Number',
         tag,
+        confirmIfDone: !!done,
+        after: state.readState().lotAcceptNo,
       });
       expect(acc, 'tagwise transfer accepted (not skipped)').not.toBe('skipped');
       okSave(acc);

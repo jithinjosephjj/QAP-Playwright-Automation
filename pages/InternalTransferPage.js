@@ -187,7 +187,64 @@ class InternalTransferPage extends StockInwardBasePage {
    * pending transfers appears; select the row (by rowText, else first) -> the
    * footer "Accept" button.
    */
-  async acceptTransfer({ toProcess, toSubProcess, receivedAt = 'Process', employee, receivedFrom = 'Department', fromProcess, fromEmployee, stockEntity = 'Metal', stockIdentity = 'Stock', rowText, tag } = {}) {
+  async acceptTransfer(opts = {}) {
+    const { confirmIfDone = false, after } = opts;
+    // A save that was sent but never answered (server stall) usually DID land
+    // (26-09-2026: FF212's accept came back as EE205 although the response
+    // never arrived): confirm it from the Accept list instead of failing.
+    try {
+      const res = await this._acceptTransfer(opts);
+      if (res === 'skipped' && confirmIfDone) {
+        const receiptNo = await this.findRecentAccept({ ...opts, after });
+        if (receiptNo) {
+          console.log(`acceptTransfer: nothing pending, but the Accept list already holds ${receiptNo} for this transfer - treating as accepted`);
+          return { code: 1001, message: 'confirmed from the Accept list', data: { receiptNo }, confirmed: true };
+        }
+      }
+      return res;
+    } catch (e) {
+      if (e.code !== 'UNANSWERED') throw e;
+      console.log(`acceptTransfer: ${e.message.split(/\r?\n/)[0]} - checking the Accept list`);
+      await this.page.waitForTimeout(5_000);
+      const receiptNo = await this.findRecentAccept({ ...opts, after });
+      if (!receiptNo) throw e;
+      console.log(`acceptTransfer: the unanswered save did land - Accept list shows ${receiptNo}`);
+      return { code: 1001, message: 'confirmed from the Accept list', data: { receiptNo }, confirmed: true };
+    }
+  }
+
+  /**
+   * Newest record on the Accept tab list that matches the accept just
+   * attempted (entity, Received At employee, Received From, source employee)
+   * and is newer than `after` (the previous accept receipt no of the chain,
+   * e.g. EE204). Returns its receipt no, or '' when none.
+   */
+  async findRecentAccept({ stockEntity = 'Metal', receivedAt = 'Process', employee, receivedFrom = 'Department', fromEmployee, after } = {}) {
+    const pages = [];
+    const onResp = async (r) => {
+      if (/GetAllInternalStockAcceptOrRejectWithPagination/i.test(r.url())) pages.push(await r.json().catch(() => null));
+    };
+    this.page.on('response', onResp);
+    await this.open();
+    await this.openTab('Accept');
+    await this.page.waitForTimeout(4_000);
+    this.page.off('response', onResp);
+    const rows = pages.flatMap((j) => (j && (j.data || j.records || j.items)) || []);
+    const serial = (no) => Number(String(no || '').replace(/\D/g, '')) || 0;
+    const same = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
+    const entityOk = (row) => same(row.stockEntityType, stockEntity) ||
+      (/^(metal|material)$/i.test(String(stockEntity)) && /^(metal|material)$/i.test(String(row.stockEntityType)));
+    const hit = rows.find((row) =>
+      entityOk(row) &&
+      same(row.receivedFrom, receivedFrom) &&
+      (receivedAt !== 'Locker' || same(row.employeeName, employee)) &&
+      (!fromEmployee || same(row.sourceEmployeeName, fromEmployee)) &&
+      (!after || serial(row.receiptNo) > serial(after)));
+    console.log(`findRecentAccept: ${rows.length} accept rows checked, match: ${hit ? hit.receiptNo : 'none'}`);
+    return hit ? hit.receiptNo : '';
+  }
+
+  async _acceptTransfer({ toProcess, toSubProcess, receivedAt = 'Process', employee, receivedFrom = 'Department', fromProcess, fromEmployee, stockEntity = 'Metal', stockIdentity = 'Stock', rowText, tag } = {}) {
     await this.open();
     await this.openTab('Accept');
     await this.openAdd('receivedAt');
@@ -276,11 +333,15 @@ class InternalTransferPage extends StockInwardBasePage {
       .filter({ hasText: new RegExp(`^\\s*${buttonName}\\s*$`) })
       .locator('visible=true').last();
     await btn.scrollIntoViewIfNeeded().catch(() => {});
-    const resp = this.page.waitForResponse(
-      (r) => ['POST', 'PUT'].includes(r.request().method()) && /transfer|create|save|accept/i.test(r.url()) &&
-        !/GetAll|Pagination|KeepAlive|GetMasterData|GetLocation|Translation|List|Search/i.test(r.url()),
-      { timeout: 60_000 },
-    ).catch(() => null);
+    const isSave = (req) => ['POST', 'PUT'].includes(req.method()) && /transfer|create|save|accept/i.test(req.url()) &&
+      !/GetAll|Pagination|KeepAlive|GetMasterData|GetLocation|Translation|List|Search/i.test(req.url());
+    // remember whether the save request was SENT at all - "sent but never
+    // answered" (server stall, seen 26-09-2026 on CreateInternalStockAccept)
+    // is a different failure from "click did nothing"
+    let sentUrl = '';
+    const onRequest = (req) => { if (!sentUrl && isSave(req)) sentUrl = req.url().split('/').pop(); };
+    this.page.on('request', onRequest);
+    const resp = this.page.waitForResponse((r) => isSave(r.request()), { timeout: 60_000 }).catch(() => null);
     await btn.click({ timeout: 20_000, force: true });
     // a "Confirmation" dialog ("Are you sure you want to accept ...") may
     // appear - confirm it (the save fires after this, not the first click)
@@ -293,7 +354,13 @@ class InternalTransferPage extends StockInwardBasePage {
       await confirm.click({ timeout: 10_000 }).catch(() => {});
     }
     const r = await resp;
+    this.page.off('request', onRequest);
     if (!r) {
+      if (sentUrl) {
+        const err = new Error(`${label} "${buttonName}": save request ${sentUrl} was SENT but not answered within 60s (server stall) - the record may still have been created; check the list before retrying`);
+        err.code = 'UNANSWERED';
+        throw err;
+      }
       const diag = await this.page.evaluate(() =>
         [...document.querySelectorAll('sioniq-ng-select')]
           .filter((n) => n.querySelector('ng-select')?.classList.contains('ng-invalid') && n.offsetParent)

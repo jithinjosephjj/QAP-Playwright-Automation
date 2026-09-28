@@ -1,3 +1,4 @@
+const { test } = require('../../fixtures/test-fixtures');
 const { registerLeg1 } = require('./_metal-tag-journey');
 
 /**
@@ -13,4 +14,9 @@ const { registerLeg1 } = require('./_metal-tag-journey');
  * Steps live in ./_tag-transfer-suite.js via ./_metal-tag-journey.js
  * (TC-HHT-01..07). Whole loop: npm run test:tag-transfer-suite. MUST run headed.
  */
+// A single leg only makes sense in journey order: it is skipped in full-suite
+// runs and enabled by its npm script (cross-env TAG_JOURNEY_LEG=1). Full runs
+// cover the journey through metal-tag-journey.noauth.spec.js instead.
+test.skip(!process.env.TAG_JOURNEY_LEG, 'journey leg 1: run via npm run test:tag-journey:leg1 (or the ordered metal-tag-journey spec)');
 registerLeg1();
+
