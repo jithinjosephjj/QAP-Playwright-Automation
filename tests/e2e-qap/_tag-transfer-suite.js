@@ -66,8 +66,16 @@ const METAL_ENTITY = {
     await metalInward.attachDemoImageIfOffered(DEMO_FILES.image1); // demo image when the item step offers Add Files
     await metalInward.addItem(); // Add Item + Pure Rate block (UI change 24-09-2026)
     await metalInward.waitForIdle();
-    await metalInward.nextBtn.click();
-    await metalInward.waitForIdle();
+    // 10-10-2026: the Metal wizard was seen as TWO steps (Basic Details ->
+    // Inward Metal Items with Previous / Submit, no Review step) for part of a
+    // run, and as three steps minutes later. Click Next only when it exists;
+    // submit() works from either layout.
+    if (await metalInward.nextBtn.isVisible({ timeout: 3_000 }).catch(() => false)) {
+      await metalInward.nextBtn.click();
+      await metalInward.waitForIdle();
+    } else {
+      console.log('metal inward: no Next button (2-step wizard) - submitting from the items step');
+    }
     await expect(metalInward.gridRows.filter({ hasText: 'Tendulkar' })).toHaveCount(1, { timeout: 30_000 });
     const saved = await metalInward.submit();
     expect(saved, 'metal inward save response').toBeTruthy();
