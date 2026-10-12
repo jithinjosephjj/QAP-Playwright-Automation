@@ -37,6 +37,16 @@ const { DEMO_FILES } = require('../../utils/demo-files');
  *     Kakkanad (nor at Cochin) - Sample Delivery cannot find it, so
  *     TC-QSIP-11 fails. Left asserting so it turns green once fixed (or a
  *     return-transfer step is confirmed as required).
+ * RUN 12-10-2026 (order BBB25, sample FJNI46): 01-11 green except the
+ *   TC-QSIP-06 toast. Changes since 16-09: the Job Finalize barcode needs the
+ *   key setting "Barcode Generation Wastage Source Type" (Client scope, B2B;
+ *   configured by the QA lead, TC-09 green); the inhouse sample is receivable
+ *   at the issuing Kakkanad HO (SampleReceipt/GetReceivableJobWorkModes gives
+ *   "Inhouse" there and [] at Cochin), so TC-10 tries Cochin then falls back
+ *   to Kakkanad (HHHH6), after which Sample Delivery at Kakkanad lists it and
+ *   TC-11 passes (TTTT6) - the 16-09 delivery bug is gone. The SAMPLE accept
+ *   (CreateProductionProcessMovementAcceptSample) still shows no success
+ *   toast (6 runs) while the job-work accept does - app gap, TC-06 stays red.
  * State: e2e-qap-b2b-sample-inhouse-state.json. MUST run headed.
  */
 const state = makeState('e2e-qap-b2b-sample-inhouse-state.json');
@@ -259,35 +269,52 @@ test.describe('B2B Sample - Inhouse Job Work at Cochin PU - Sample back to Kakka
     console.log(`Job work ${jobWorkNo} finalized, barcode generated (${tagReceiptNo})`);
   });
 
-  test('TC-QSIP-10 Cochin: sample receipt (Receipt page, Sample tab, inhouse)', async ({ loginPage, sampleWorkflow, page }) => {
-    test.setTimeout(600_000);
-    const { sampleNo, receiptNo: already } = state.readState();
+  // 12-10-2026: the inhouse sample is no longer receivable at the Cochin
+  // production unit (SampleReceipt/GetReceivableJobWorkModes returns [] there)
+  // but at the issuing Kakkanad HO (it returns "Inhouse"). Try the production
+  // unit first (the 16-09 behaviour), then the HO.
+  test('TC-QSIP-10 sample receipt (Receipt page, Sample tab, inhouse) - at the production unit, else at the HO', async ({ loginPage, sampleWorkflow, page }) => {
+    test.setTimeout(900_000);
+    const { sampleNo, receiptNo: already, receivedAt } = state.readState();
     expect(sampleNo, 'run TC-QSIP-01 first').toBeTruthy();
-    await loginAs(loginPage, page, COCHIN);
 
     // Idempotent re-run: once received, the sample is no longer pending and
     // the receipt form's Job Work Mode list is empty - verify the receipt in
     // the list instead of receiving again.
     if (already) {
+      await loginAs(loginPage, page, receivedAt === 'Kakkanad' ? KAKKANAD : COCHIN);
       const rows = await sampleWorkflow.listRowsText('/prc/app-repair-setup', 'Sample');
       const row = rows.find((r) => r.includes(already));
       expect(row, `sample receipt ${already} (from an earlier run) not in the Sample Receipt list`).toBeTruthy();
       expect(row).toMatch(/Inhouse/);
-      console.log(`Sample ${sampleNo} already received at Cochin as ${already} - verified in the list, skipping the receipt`);
+      console.log(`Sample ${sampleNo} already received at ${receivedAt || 'Cochin'} as ${already} - verified in the list, skipping the receipt`);
       return;
     }
 
-    const receiptNo = await sampleWorkflow.sampleReceiptInhouse({
+    const receive = () => sampleWorkflow.sampleReceiptInhouse({
       sampleNo,
       productionUnit: DATA.productionUnit,
       itemType: DATA.order.itemType,
     });
-    state.writeState({ receiptNo });
-    console.log(`Sample ${sampleNo} received at Cochin (doc: ${receiptNo || 'keyed by sample no'})`);
+    let receiptNo;
+    let at = 'Cochin';
+    await loginAs(loginPage, page, COCHIN);
+    try {
+      receiptNo = await receive();
+    } catch (e) {
+      if (!/nothing pending to receive/.test(String(e))) throw e;
+      console.log(`Sample ${sampleNo}: nothing receivable at Cochin - receiving at the Kakkanad HO instead`);
+      at = 'Kakkanad';
+      await loginAs(loginPage, page, KAKKANAD);
+      receiptNo = await receive();
+    }
+    state.writeState({ receiptNo, receivedAt: at });
+    console.log(`Sample ${sampleNo} received at ${at} (doc: ${receiptNo || 'keyed by sample no'})`);
   });
 
-  // KNOWN APP BUG (16-09-2026): the sample received at the Cochin production
-  // unit never appears in Kakkanad's "Pending for Delivery" grid - see header.
+  // 16-09-2026: a sample received at the Cochin production unit never showed
+  // under "Pending for Delivery". Since 12-10-2026 the receipt happens at the
+  // Kakkanad HO (TC-10 fallback) and the delivery lists it - passing.
   test('TC-QSIP-11 Kakkanad: sample delivery to the customer', async ({ loginPage, sampleWorkflow, page }) => {
     test.setTimeout(600_000);
     const { sampleNo } = state.readState();

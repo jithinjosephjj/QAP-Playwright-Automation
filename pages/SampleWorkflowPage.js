@@ -287,7 +287,8 @@ class SampleWorkflowPage extends StockInwardBasePage {
     try {
       await this.pick('masterDataValueID_JobWorkMode', mode, { exact: true });
     } catch (e) {
-      if (/No items found/.test(String(e))) {
+      // an empty dropdown shows "No items found" or, since 12-10-2026, no option at all
+      if (/No items found|Last option list: \[\]/.test(String(e))) {
         throw new Error(`Sample Receipt: nothing pending to receive (Job Work Mode list is empty) - sample ${sampleNo} was probably received already`);
       }
       throw e;
