@@ -530,9 +530,19 @@ class ProductionWorkflowPage extends StockInwardBasePage {
       console.log(`processMovementAccept: nothing pending at ${d.process} for ${d.rowText} - already accepted, skipping`);
       return 'skipped';
     }
+    // d.shots = { dir, label }: evidence screenshots before the Accept click
+    // and 1.5s / 6s after it (toast or not) - used for bug reports
+    const shot = async (suffix) => {
+      if (!d.shots) return;
+      await this.page.screenshot({ path: `${d.shots.dir}/${d.shots.label}-${suffix}.png` }).catch(() => {});
+    };
+    await shot('1-before-accept');
     await this.page.getByRole('button', { name: 'Accept' }).click();
+    await this.page.waitForTimeout(1_500);
+    await shot('2-after-accept-1.5s');
     await this.waitForIdle();
     await this.page.waitForTimeout(3_000);
+    if (d.shots) { await this.page.waitForTimeout(1_500); await shot('3-after-accept-6s'); }
     await this.page.locator('.btn-close').last().click({ timeout: 5_000 }).catch(() => {});
   }
 
