@@ -21,7 +21,7 @@ class BrandInwardPage extends StockInwardBasePage {
   constructor(page) {
     super(page, 'Brand');
 
-    this.noOfPcs = page.locator('#noOfPcs');
+    this.noOfPcs = page.locator('input#noOfPcs');
     this.excludeTax = page.locator('#excludeTax');
     this.remarks = page.locator('#remarks');
   }

@@ -18,7 +18,7 @@ class MetalInwardPage extends StockInwardBasePage {
 
     this.rateFix = page.locator('#rateFix');
     this.hallmark = page.locator('#hallmark');
-    this.noOfPcs = page.locator('#noOfPcs');
+    this.noOfPcs = page.locator('input#noOfPcs');
     this.makingCharges = page.locator('#makingCharges');
     this.remarks = page.locator('#remarks');
 
