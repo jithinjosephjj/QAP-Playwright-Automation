@@ -57,6 +57,11 @@ class TransfersPage extends StockInwardBasePage {
   async transferOut({
     destination = 'Aluva', transferMode = 'Confirmed', transactionMode = 'Stock', itemType = 'Metal', groupCategory = 'Gold',
     fromProcess = 'Lot FVHK', fromTransactionType = 'Internal Stock Transfer', tag,
+    // HO process stock (QA lead, 15-12-2026): Scan Type "Process Accept" +
+    // the internal-transfer receipt that moved the tag Lot FVHK -> Transfer out
+    // (e.g. FF295); the grid then lists the tag, already ticked. Omit to scan
+    // by Tag Number.
+    processAcceptNo,
   }) {
     await this.open();
     await this.openTab('Transfer Out');
@@ -91,26 +96,46 @@ class TransfersPage extends StockInwardBasePage {
     // From Process / From Transaction Type only exist when the source stock is in
     // a process (e.g. an HO issuing Lot-process stock). A branch transferring
     // plain received stock has neither - pass them only when applicable.
-    if (fromProcess) await this.pickByLabelText('From Process', new RegExp(fromProcess)).catch(() => {});
-    if (fromTransactionType) await this.pickByLabelText('From Transaction Type', new RegExp(fromTransactionType)).catch(() => {});
-    // Scan Type defaults to Tag Number; enforce it if a picker is present
-    await this.pickByLabelText('Scan Type', /Tag Number/).catch(() => {});
-    await this.waitForIdle();
-    await this.page.waitForTimeout(1_500);
+    if (fromProcess) await this.pickByLabelText('From Process', new RegExp(fromProcess, 'i')).catch(() => {});
+    if (fromTransactionType) await this.pickByLabelText('From Transaction Type', new RegExp(fromTransactionType, 'i')).catch(() => {});
+    if (processAcceptNo) {
+      await this.pickByLabelText('Scan Type', /Process Accept/);
+      await this.waitForIdle();
+      await this.page.waitForTimeout(1_500);
+      const pan = this.selectByLabel('Process Accept Number');
+      await pan.locator('.ng-select-container').first().click({ timeout: 10_000 });
+      await pan.locator('input[role="combobox"]').first().fill(String(processAcceptNo)).catch(() => {});
+      await this.page.waitForTimeout(1_800);
+      const escaped = String(processAcceptNo).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      await this.page.locator('.ng-dropdown-panel .ng-option').filter({ hasText: new RegExp(escaped, 'i') }).first().click({ timeout: 15_000 });
+      await this.closePanel();
+      await this.waitForIdle();
+      await this.page.waitForTimeout(2_500);
+      // the grid row for our tag (ticked by default; tick it if not)
+      const row = this.page.locator('table tbody tr').filter({ hasText: String(tag) }).first();
+      await row.waitFor({ state: 'visible', timeout: 30_000 });
+      const cb = row.locator('input[type="checkbox"]').first();
+      if ((await cb.isVisible().catch(() => false)) && !(await cb.isChecked().catch(() => false))) await cb.check({ force: true });
+    } else {
+      // Scan Type defaults to Tag Number; enforce it if a picker is present
+      await this.pickByLabelText('Scan Type', /Tag Number/).catch(() => {});
+      await this.waitForIdle();
+      await this.page.waitForTimeout(1_500);
 
-    // enter the tag and Add it to the selection list
-    const box = this.page.locator('app-sioniq-input input, input[placeholder*="tag" i]').locator('visible=true').first();
-    await box.click({ timeout: 10_000 });
-    await box.fill(String(tag));
-    // the "Add" button beside Scan Value (glyph + text; distinct from "Add
-    // Selected to Transfer"). Match by exact trimmed text, force past overlays.
-    const addBtn = this.page.locator('button').filter({ hasText: /^\s*Add\s*$/ }).locator('visible=true').first();
-    await addBtn.scrollIntoViewIfNeeded().catch(() => {});
-    if (!(await addBtn.click({ timeout: 8_000, force: true }).then(() => true).catch(() => false))) {
-      await box.press('Enter').catch(() => {}); // some builds add the tag on Enter
+      // enter the tag and Add it to the selection list
+      const box = this.page.locator('app-sioniq-input input, input[placeholder*="tag" i]').locator('visible=true').first();
+      await box.click({ timeout: 10_000 });
+      await box.fill(String(tag));
+      // the "Add" button beside Scan Value (glyph + text; distinct from "Add
+      // Selected to Transfer"). Match by exact trimmed text, force past overlays.
+      const addBtn = this.page.locator('button').filter({ hasText: /^\s*Add\s*$/ }).locator('visible=true').first();
+      await addBtn.scrollIntoViewIfNeeded().catch(() => {});
+      if (!(await addBtn.click({ timeout: 8_000, force: true }).then(() => true).catch(() => false))) {
+        await box.press('Enter').catch(() => {}); // some builds add the tag on Enter
+      }
+      await this.waitForIdle();
+      await this.page.waitForTimeout(2_000);
     }
-    await this.waitForIdle();
-    await this.page.waitForTimeout(2_000);
 
     // move the added tag(s) into the transfer
     const addSel = this.page.getByRole('button', { name: /Add Selected to Transfer/i }).locator('visible=true').last();
@@ -122,7 +147,7 @@ class TransfersPage extends StockInwardBasePage {
 
     // Submit
     const resp = this.page.waitForResponse(
-      (r) => ['POST', 'PUT'].includes(r.request().method()) && /transfer|create|save/i.test(r.url()) && !/GetAll|Pagination|KeepAlive|GetMasterData|Translation|List|Search/i.test(r.url()),
+      (r) => ['POST', 'PUT'].includes(r.request().method()) && /transfer|create|save/i.test(r.url()) && !/GetAll|Pagination|KeepAlive|GetMasterData|Translation|List|Search|Options/i.test(r.url()) && !/\/Get[A-Z]/.test(r.url()), // not lookups like GetTagMetalPickerOptions
       { timeout: 60_000 },
     ).catch(() => null);
     const submit = this.page.locator('button').filter({ hasText: /^\s*Submit\s*$/ }).locator('visible=true').last();
@@ -132,7 +157,11 @@ class TransfersPage extends StockInwardBasePage {
     const confirm = this.page.locator('[role="dialog"], .modal, ngb-modal-window').filter({ hasText: /Are you sure|Confirm/i }).getByRole('button', { name: /Yes|Ok|Confirm|Submit/i }).locator('visible=true').last();
     if (await confirm.isVisible({ timeout: 3_000 }).catch(() => false)) await confirm.click().catch(() => {});
     const r = await resp;
-    if (!r) throw new Error('Transfer Out Submit fired no save request - form silently blocked');
+    if (!r) {
+      // e.g. "Setup required: No Business Unit to Business Unit wastage is configured ..."
+      const toast = (await this.page.locator('.toast-container, #toast-container, .toast, [role="alert"]').locator('visible=true').allInnerTexts().catch(() => [])).join(' | ').replace(/\s+/g, ' ').trim();
+      throw new Error(`Transfer Out Submit fired no save request - form blocked; toast: "${toast}"`);
+    }
     const body = await r.json().catch(() => null);
     console.log('transfer out save:', r.status(), r.url().split('/').slice(-1)[0], JSON.stringify(body).slice(0, 250));
     if (r.status() >= 400 || (body && body.errorCode)) throw new Error(`Transfer Out rejected (HTTP ${r.status()}): ${body ? body.error || body.message || '' : ''}`);
@@ -400,7 +429,7 @@ class TransfersPage extends StockInwardBasePage {
     // Accept (or Return - same form, the button beside Accept)
     const actionRe = new RegExp(`^\\s*${action}\\s*$`, 'i');
     const resp = this.page.waitForResponse(
-      (r) => ['POST', 'PUT'].includes(r.request().method()) && /transfer|accept|create|save|return|reject/i.test(r.url()) && !/GetAll|Pagination|KeepAlive|GetMasterData|Translation|List|Search/i.test(r.url()),
+      (r) => ['POST', 'PUT'].includes(r.request().method()) && /transfer|accept|create|save|return|reject/i.test(r.url()) && !/GetAll|Pagination|KeepAlive|GetMasterData|Translation|List|Search|Options/i.test(r.url()) && !/\/Get[A-Z]/.test(r.url()), // not lookups like GetTagMetalPickerOptions
       { timeout: 60_000 },
     ).catch(() => null);
     const actionBtn = this.page.locator('button').filter({ hasText: actionRe }).locator('visible=true').last();

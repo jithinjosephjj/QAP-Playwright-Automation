@@ -20,7 +20,8 @@ const KAKKANAD = { bu: 'Kakkanad' };
 const KAKKANAD_BARCODE = { user: 'Sioniquser1', bu: 'Kakkanad' };
 
 const LOT_PROCESS = 'Lot FVHK';
-const TRANSFER_PROCESS = 'Transfer FVHK';
+// outgoing-tag process (replaced Transfer FVHK, QA lead 15-12-2026)
+const TRANSFER_PROCESS = 'Transfer out';
 
 /** Pull the inward receipt/voucher number out of a save-response body. */
 function inwardNoFrom(body) {
@@ -292,6 +293,10 @@ function registerTagTransferSuite(cfg) {
         tag,
       });
       expect(JSON.stringify(tx)).toMatch(/success|saved|1001/i);
+      // this receipt (e.g. FF295) is the "Process Accept Number" TC-06 scans
+      const processTransferNo = tx && tx.data && tx.data.receiptNo;
+      expect(processTransferNo, 'Lot -> Transfer out internal transfer no').toBeTruthy();
+      state.writeState({ processTransferNo });
       const acc = await internalTransfer.acceptTransfer({
         toProcess: TRANSFER_PROCESS,
         receivedFrom: 'Process',
@@ -310,10 +315,13 @@ function registerTagTransferSuite(cfg) {
 
     test(`${tc}-06 transfer out to ${destLabel} (Tag Number)`, async ({ loginPage, transfers, page }) => {
       test.setTimeout(600_000);
-      const { tag } = state.readState();
+      const { tag, processTransferNo } = state.readState();
       expect(tag, `run ${tc}-01..05 first`).toBeTruthy();
+      expect(processTransferNo, `run ${tc}-05 first (no Process Accept Number)`).toBeTruthy();
       await loginAs(loginPage, page, KAKKANAD);
 
+      // QA lead 15-12-2026: From Process = Lot FVHK (the transfer's source),
+      // Scan Type = Process Accept, Process Accept Number = TC-05's receipt
       const out = await transfers.transferOut({
         destination: destinationBU,
         transactionMode: 'Stock',
@@ -321,6 +329,7 @@ function registerTagTransferSuite(cfg) {
         groupCategory: entity.groupCategory,
         fromProcess: LOT_PROCESS,
         fromTransactionType: 'Internal Stock Transfer',
+        processAcceptNo: processTransferNo,
         tag,
       });
       expect(JSON.stringify(out)).toMatch(/success|saved|1001/i);

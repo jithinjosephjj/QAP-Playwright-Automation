@@ -20,7 +20,7 @@ const { registerTagTransferSuite } = require('./_tag-transfer-suite');
  * Form facts (probed):
  *   - A head office is "process wise": its Transfer Out only offers Stock
  *     Source Type = Process; a tag received through Transfer In sits in the
- *     Transfer FVHK process under From Transaction Type "InterStockAccept".
+ *     "Transfer in" process (was Transfer FVHK) under From Transaction Type "InterStockAccept".
  *   - A branch Transfer Out has no From Process / From Transaction Type.
  *   - Cochin-origin transfers were not offered to the receiver's Transfer In
  *     until 19-09-2026 (Palakkad listed only Kakkanad); the full loop went
@@ -30,7 +30,9 @@ const { registerTagTransferSuite } = require('./_tag-transfer-suite');
 
 const STATE = 'e2e-metal-tag-journey-state.json';
 const state = makeState(STATE);
-const TRANSFER_PROCESS = 'Transfer FVHK';
+// a tag received by Transfer In at an HO sits in the "Transfer in" process
+// (replaced Transfer FVHK, QA lead 15-12-2026)
+const TRANSFER_IN_PROCESS = 'Transfer in';
 const BU = { kakkanad: { bu: 'Kakkanad' }, aluva: { bu: 'Aluva' }, cochin: { bu: 'Cochin' }, palakkad: { bu: 'Palakkad' } };
 
 async function loginAs(loginPage, page, creds) {
@@ -71,7 +73,7 @@ function registerLeg2() {
         transactionMode: 'Stock',
         itemType: 'Metal',
         groupCategory: 'Gold',
-        fromProcess: TRANSFER_PROCESS,
+        fromProcess: TRANSFER_IN_PROCESS,
         fromTransactionType: 'InterStockAccept', // received-by-Transfer-In stock at an HO
         tag,
       });
