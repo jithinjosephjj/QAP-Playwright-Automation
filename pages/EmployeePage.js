@@ -66,6 +66,22 @@ class EmployeePage extends StockInwardBasePage {
     return true;
   }
 
+  /** Pick the first option of a dropdown if it lists any; returns the label or null. */
+  async pickFirstIfOffered(controlname) {
+    await this.closeStalePanels();
+    await this.select(controlname).locator('.ng-select-container').click();
+    const opt = this.page.locator('.ng-dropdown-panel .ng-option').filter({ hasNotText: /No items found/i }).first();
+    if (!(await opt.isVisible({ timeout: 5_000 }).catch(() => false))) {
+      await this.page.keyboard.press('Escape');
+      console.log(`Employee: "${controlname}" offers no options - left empty`);
+      return null;
+    }
+    const label = ((await opt.textContent()) || '').trim();
+    await opt.click();
+    console.log(`Employee: "${controlname}" -> first option "${label}"`);
+    return label;
+  }
+
   /** pick(optionText) when offered, else the first option the dropdown lists. */
   async pickOrFirst(controlname, optionText) {
     try {
@@ -90,17 +106,23 @@ class EmployeePage extends StockInwardBasePage {
     }
   }
 
-  /** Fill the whole employee form in dependency order. */
-  async fillEmployee(u) {
+  /**
+   * Fill the whole employee form in dependency order.
+   * `master` overrides env.MASTER per call (department / designation / level /
+   * process / subprocess). With `strict: true` the process must be offered
+   * exactly (no first-option fallback); `subprocess: null` skips Sub Process
+   * (departments whose processes have no sub-processes, e.g. Procurement).
+   */
+  async fillEmployee(u, master = {}) {
     await this.firstName.fill(u.firstName);
     await this.lastName.fill(u.lastName);
     await this.displayName.fill(u.displayName);
-    await this.pick('gender', 'Male');
+    await this.pick('gender', 'Male', { exact: true }); // exact: 'Male' is a substring of 'Female'
     await this.fillDate(this.dob, '01/06/1996');
 
     // Client-specific master data (legal entity, designation, level, process
     // names differ per SIONIQ_CLIENT) comes from utils/env.js.
-    const m = env.MASTER;
+    const m = { ...env.MASTER, ...master };
     await this.pick('empIdGeneration', 'Auto');
     await this.pick('legalEntity', m.legalEntity, { exact: true });
     await this.pick('bUnit', env.BU, { search: true, closePanel: true });
@@ -111,8 +133,14 @@ class EmployeePage extends StockInwardBasePage {
     // department + designation + level (qap Kakkanad offers only "Stone
     // Setting XM2N" for the S1KL/L1 combination, 18-09-2026) - use the
     // configured master when offered, else the first option and say so.
-    await this.pickOrFirst('process', m.process);
-    await this.pickOrFirst('subprocess', m.subprocess);
+    if (m.strict) {
+      await this.pick('process', m.process, { exact: true });
+      if (m.subprocess) await this.pick('subprocess', m.subprocess, { exact: true });
+      else await this.pickFirstIfOffered('subprocess'); // required whenever the process has sub-processes
+    } else {
+      await this.pickOrFirst('process', m.process);
+      if (m.subprocess !== null) await this.pickOrFirst('subprocess', m.subprocess);
+    }
 
     await this.pick('salesCodeGeneration', 'Manual');
     const salesCode = this.page

@@ -20,6 +20,7 @@
     "test:repair-inhouse": "playwright test tests/e2e-qap/repair-inhouse-production-workflow.noauth.spec.js",
     "test:repair-outsource": "playwright test tests/e2e-qap/repair-outsource-workflow.noauth.spec.js",
     "test:masters": "playwright test tests/masters",
+    "test:master-employees": "playwright test tests/masters/employees --workers=1",
     "test:inward": "playwright test tests/inward",
     "test:sales": "playwright test tests/sales",
     "test:load": "playwright test tests/load",
