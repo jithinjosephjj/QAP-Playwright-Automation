@@ -1,4 +1,5 @@
 const { StockInwardBasePage } = require('./StockInwardBasePage');
+const { expect } = require('@playwright/test');
 
 /**
  * Barcode Generation — Inventory > Operations > Barcode.
@@ -58,7 +59,9 @@ class BarcodeGenerationPage extends StockInwardBasePage {
    * Generate a barcode tag from a lot. Returns the generated tag number.
    * @param {string} [lotNo] specific Lot No to consume; falls back to the latest.
    */
-  async generate({ itemType = 'Metal', vendor = 'Celestia Jewels P', lotNo, groupCategory = 'Gold', brand, amount, grossWeight = 10, pieces = 1, stone } = {}) {
+  async generate({ itemType = 'Metal', vendor = 'Celestia Jewels P', lotNo, groupCategory = 'Gold', brand, amount, grossWeight = 10, pieces = 1, stone, multiBarcode } = {}) {
+    this.lastSave = null;
+    this.lastTags = [];
     await this.open();
     await this.addBtn.click({ timeout: 30_000 });
     await this.select('masterDataValueID_JewelleryItemType').waitFor({ state: 'visible', timeout: 30_000 });
@@ -152,6 +155,34 @@ class BarcodeGenerationPage extends StockInwardBasePage {
         console.log(`barcode: Pieces was "${cur}" - set to ${pieces}`);
       }
     }
+    // Multi Barcode (qap, probed 18-12-2026): checkbox #isMultiBarcode + count
+    // input #multiBarcodeCount - one save creates `multiBarcode` tags of
+    // Pieces / Gross Weight each.
+    if (multiBarcode) {
+      const box = this.page.locator('#isMultiBarcode').locator('visible=true').first();
+      await box.scrollIntoViewIfNeeded().catch(() => {});
+      // The count input ("Count (>= 2)") is disabled until the box is ticked.
+      // A forced coordinate click lands on the bottom-right toast ("Pcs exceeds
+      // Lot Pcs") that overlaps the checkbox, so tick it with a DOM click.
+      for (let i = 0; i < 3 && !(await box.isChecked().catch(() => false)); i++) {
+        await box.evaluate((el) => el.click()).catch(() => {});
+        await this.page.waitForTimeout(700);
+      }
+      const ticked = await box.isChecked().catch(() => false);
+      const count = this.page.locator('#multiBarcodeCount').locator('visible=true').first();
+      if (ticked) {
+        await expect(count).toBeEnabled({ timeout: 10_000 });
+        await count.fill(String(multiBarcode));
+        await count.press('Tab');
+        await this.page.waitForTimeout(500);
+      }
+      const cnt = await count.inputValue().catch(() => '?');
+      console.log(`barcode: Multi Barcode ticked=${ticked}, count "${cnt}"`);
+      if (!ticked || cnt !== String(multiBarcode)) {
+        const toast = (await this.page.locator('.toast-container, #toast-container, .toast, [role="alert"]').locator('visible=true').allInnerTexts().catch(() => [])).join(' | ');
+        throw new Error(`Barcode: Multi Barcode checkbox will not stay ticked (count "${cnt}"); app says: "${toast || 'no toast'}"`);
+      }
+    }
     await this.page.waitForTimeout(1_000);
     const taxTwoStep = !!(brand || stone); // both compute tax before saving
 
@@ -185,6 +216,12 @@ class BarcodeGenerationPage extends StockInwardBasePage {
     const body = await r.json().catch(() => null);
     console.log('barcode save:', r.status(), r.url().split('/').slice(-1)[0], JSON.stringify(body).slice(0, 400));
     if (r.status() >= 400 || (body && body.errorCode)) throw new Error(`Barcode save rejected (HTTP ${r.status()}): ${body ? body.error || body.message || '' : ''}`);
+    this.lastSave = body;
+    // Multi Barcode saves list every tag (data.tagReferences[].tagNo); keep
+    // them all, plus any dd/mm/nnnnnnn numbers in the body as a fallback.
+    const refs = (body && body.data && Array.isArray(body.data.tagReferences)) ? body.data.tagReferences : [];
+    this.lastTags = refs.map((x) => x && (x.tagNo || x.receiptNo || x.barcodeNo)).filter(Boolean);
+    if (!this.lastTags.length) this.lastTags = [...new Set(JSON.stringify(body || {}).match(/\d{2}\/\d{2}\/\d{6,7}/g) || [])];
 
     // the generated tag IS the save receiptNo (Metal: "26/01/0100012";
     // Brand: alphanumeric like "CBJ00002SB"). Fall back to a page scan.
@@ -193,6 +230,17 @@ class BarcodeGenerationPage extends StockInwardBasePage {
     if (!tag) { await this.page.waitForTimeout(1_500); tag = await this.page.evaluate(() => { const mm = document.body.innerText.match(/\d{2}\/\d{2}\/\d{6,7}/); return mm ? mm[0] : ''; }); }
     await this.page.locator('.btn-close').last().click({ timeout: 8_000 }).catch(() => {});
     return tag;
+  }
+
+  /**
+   * qa-shaped entry point: runs generate() and returns the SAVE BODY (tags in
+   * this.lastTags). qap prints no barcodes - any `print` option is ignored and
+   * the post-save dialog (if any) is closed by generate().
+   */
+  // eslint-disable-next-line no-unused-vars
+  async generateTag({ print, stockIdentityType, additionalCharges, descriptions, counter, ...opts } = {}) {
+    await this.generate(opts);
+    return this.lastSave;
   }
 }
 
